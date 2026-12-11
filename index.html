@@ -113,6 +113,12 @@ details.panel>summary h2{margin:0}
 details.panel[open]>summary{margin-bottom:12px}
 .bk{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;justify-content:space-between}
 .bk h2{margin:0 0 4px}
+.chips{display:flex;gap:6px;overflow-x:auto;margin:10px -4px 0;padding:2px 4px 4px;scrollbar-width:none}
+.chips:empty{display:none}
+.chips::-webkit-scrollbar{display:none}
+.chips button{flex:none;min-height:38px;padding:0 14px;border-radius:19px;border:1px solid color-mix(in srgb,#fff 45%,transparent);background:color-mix(in srgb,#fff 12%,transparent);color:#fff;font-size:15px;white-space:nowrap}
+.chips button:hover{background:color-mix(in srgb,#fff 22%,transparent)}
+.chips button[aria-pressed=true]{background:#fff;color:#0b5d63;border-color:#fff;font-weight:600}
 .qlink{margin-top:4px;padding:0;min-height:36px;background:none;border:0;color:#fff;text-decoration:underline;text-underline-offset:3px;font-size:15px}
 .qlink:hover{background:none;opacity:.85}
 #ocr .panel{border-color:var(--teal)}
@@ -149,6 +155,7 @@ details.panel[open]>summary{margin-bottom:12px}
     <label for="qi" class="ql">얼마 썼어?</label>
     <div class="qrow"><input id="qi" placeholder="점심 8000" enterkeyhint="done" aria-describedby="qp"><button class="pri" id="qb">기록</button></div>
     <p class="qp" id="qp">금액만 써도 돼요. 예: 커피 4500 · 3만5천 · 어제 택시 12000</p>
+    <div class="chips" id="chips" aria-label="자주 가는 곳"></div>
     <button type="button" class="qlink" id="ocr-open">카드 내역 사진으로 한꺼번에 넣기</button>
   </form>
 </section>
@@ -295,7 +302,7 @@ function rows(){
 function render(){
   $('#mlabel').textContent=`${month.slice(0,4)}년 ${+month.slice(5,7)}월`;
   $('#thism').hidden=month===today().slice(0,7);
-  figs();draw();cats();rows();if(loaded)bkInfo();
+  figs();draw();cats();rows();chips();if(loaded)bkInfo();
   $('#bud-edit').textContent=editBud?'예산 저장':'예산 정하기';
 }
 
@@ -310,7 +317,7 @@ $('#f').addEventListener('submit',async e=>{
   if(!amt){toast('금액을 넣어 주세요');$('#f-amt').focus();return}
   if(!/^\d{4}-\d{2}-\d{2}$/.test(date)){toast('날짜를 골라 주세요');return}
   const old=editing&&txs.find(t=>t.id===editing);
-  const t={id:old?old.id:'tx'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),kind:'tx',type:'out',amt,date,cat:$('#f-cat').value,pay:$('#f-pay').value,memo:$('#f-memo').value.trim(),at:old?old.at:Date.now()};
+  const t={id:old?old.id:'tx'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),kind:'tx',type:'out',amt,date,cat:$('#f-cat').value,pay:$('#f-pay').value,memo:$('#f-memo').value.trim(),at:old?old.at:Date.now(),src:old?(old.src||'form'):'form'};
   txs=txs.filter(x=>x.id!==t.id).concat(t);
   const was=!!old;month=date.slice(0,7);resetForm();render();
   try{await store.put(t);toast(was?'수정했습니다':'저장했습니다')}catch(err){toast('저장하지 못했습니다. 다시 시도해 주세요')}
@@ -389,15 +396,17 @@ $('#bk-file').addEventListener('change',async e=>{
     else items=parseCSV(text);
   }catch(err){toast('이 파일은 읽을 수 없어요. 가계부 백업(.json)이나 CSV 파일을 골라 주세요');return}
   const key=t=>t.date+'|'+t.amt+'|'+(t.memo||'')+'|'+t.cat;
-  const ids=new Set(txs.map(t=>t.id)),keys=new Set(txs.map(key));let add=0,skip=0;
+  const ids=new Set(txs.map(t=>t.id)),keys=new Set(txs.map(key)),used=new Set();let add=0,skip=0,filled=0;
   for(const d of items){
     if(d&&d.kind==='budget'&&d.map){if(!budDoc){budDoc={id:'_budgets',kind:'budget',map:d.map};await store.put(budDoc)}continue}
     if(!d||d.kind!=='tx'||d.type==='in'||!/^\d{4}-\d{2}-\d{2}$/.test(d.date||'')||!(+d.amt>0)){continue}
     if(ids.has(String(d.id))||(d.fromCsv&&keys.has(key(d)))){skip++;continue}
+    const ft=fillTarget(d.date,Math.round(+d.amt),used);if(ft){used.add(ft.id);await fillShop(ft,d.memo);filled++;continue}
+    const st=d.fromCsv&&sameTyped(d.date,Math.round(+d.amt),used);if(st){used.add(st.id);skip++;continue}
     const t={id:String(d.id),kind:'tx',type:'out',date:d.date,amt:Math.round(+d.amt),cat:OUT.includes(d.cat)?d.cat:'기타',pay:String(d.pay||'카드'),memo:String(d.memo||'').slice(0,60),at:+d.at||Date.now()};
     txs.push(t);ids.add(t.id);keys.add(key(t));await store.put(t);add++;
   }
-  render();toast(`${add}건 불러왔어요${skip?` · 이미 있는 ${skip}건은 건너뜀`:''}`);
+  render();toast(`${add}건 불러왔어요${filled?` · ${filled}건은 적어 둔 기록에 가게 이름을 붙임`:''}${skip?` · 이미 있는 ${skip}건은 건너뜀`:''}`);
 });
 
 // toast
@@ -407,12 +416,31 @@ $('#tbtn').addEventListener('click',async()=>{if(!undo)return;const u=undo;undo=
   txs.push(u);render();try{await store.put(u);toast('되돌렸습니다')}catch(err){toast('되돌리지 못했습니다')}});
 
 // quick entry: "점심 8000", "3만5천", "어제 택시 12000", "현금 커피 4500"
-const KW=[['카페·간식','커피 카페 아메리카노 라떼 스타벅스 빵 케이크 간식 디저트 음료 아이스크림 과자 파리바게뜨 뚜레쥬르 팝콘 reff'],['식비','점심 저녁 아침 밥 식당 김밥 라면 국밥 치킨 피자 배달 마트 장보기 편의점 도시락 고기 식사 분식 햄버거 햄부기 회식 쿠팡이츠 배민 배달의민족 요기요 gs25 지에스 씨유 cu 세븐일레븐 이마트24 쌀통'],['교통','버스 지하철 택시 교통 기차 ktx 주유 기름 따릉이 철도 코레일 srt'],['주거·관리비','월세 관리비 전기 가스 수도'],['통신','통신 휴대폰 핸드폰 인터넷 폰요금'],['생활용품','다이소 세제 휴지 생활용품 샴푸'],['공부·책','책 교재 강의 인강 학원 시험 공부 문제집'],['의료','병원 약국 약 치과 안과 한의원'],['경조사','축의금 조의금 부조 선물'],['쇼핑','옷 신발 쇼핑 쿠팡 무신사 가방']];
+const KW=[['카페·간식','커피 카페 아메리카노 라떼 스타벅스 빵 케이크 간식 디저트 음료 아이스크림 과자 파리바게뜨 뚜레쥬르 팝콘 reff 리프 메가 mgc 이디야 컴포즈 빽다방 투썸 공차 베이커리'],['식비','점심 저녁 아침 밥 식당 김밥 라면 국밥 치킨 피자 배달 마트 장보기 편의점 도시락 고기 식사 분식 햄버거 햄부기 회식 쿠팡이츠 배민 배달의민족 요기요 gs25 지에스 씨유 cu 세븐일레븐 이마트24 쌀통 떡볶이 족발 보쌈 초밥 돈까스 돈가스 짜장 짬뽕 중국집 냉면 순대 샐러드 서브웨이 맥도날드 버거킹 롯데리아 맘스터치 한솥 칼국수 찌개 백반 덮밥 쌀국수 마라탕'],['교통','버스 지하철 택시 교통 기차 ktx 주유 기름 따릉이 철도 코레일 srt'],['주거·관리비','월세 관리비 전기 가스 수도'],['통신','통신 휴대폰 핸드폰 인터넷 폰요금'],['생활용품','다이소 세제 휴지 생활용품 샴푸'],['공부·책','책 교재 강의 인강 학원 시험 공부 문제집'],['의료','병원 약국 약 치과 안과 한의원'],['경조사','축의금 조의금 부조 선물'],['쇼핑','옷 신발 쇼핑 쿠팡 무신사 가방']];
 function guessCat(memo){
   if(!memo)return '기타';
   const prev=txs.slice().sort((a,b)=>(b.at||0)-(a.at||0)).find(t=>t.memo===memo);if(prev)return prev.cat;
   const m=memo.toLowerCase();for(const [c,w] of KW)if(w.split(' ').some(k=>m.includes(k)))return c;
   return '기타';
+}
+const SHOPALIAS=[[/쿠팡\s?이츠/,'쿠팡이츠'],[/쿠팡/,'쿠팡'],[/gs\s?25|지에스/i,'GS25'],[/씨유|\bcu\b/i,'CU'],[/세븐일레븐/,'세븐일레븐'],[/이마트\s?24/,'이마트24'],[/파리바게뜨/,'파리바게뜨'],[/뚜레쥬르/,'뚜레쥬르'],[/메가.{0,4}커피/i,'메가커피'],[/스타벅스/,'스타벅스'],[/이디야/,'이디야'],[/다이소/,'다이소'],[/철도|코레일/,'코레일'],[/이마트/,'이마트'],[/올리브영/,'올리브영'],[/배민|배달의민족/,'배민'],[/무신사/,'무신사'],[/카카오\s?t/i,'카카오T'],[/리프|reff/i,'리프']];
+const shopName=v=>{v=String(v||'').replace(/\(주\)|㈜/g,'').trim();for(const [re,n] of SHOPALIAS)if(re.test(v))return n;return v};
+const NOTSHOP=/^(현금\s?IC|대출이자|이자|입금)/i;
+function splitMemo(m){m=String(m||'').trim();const x=m.match(/^(.*?)\s+\(((?:[^()]|\([^()]*\))*)\)$/);return x?{item:x[1].trim(),shop:x[2].trim()}:{item:m,shop:''}}
+function topShops(){
+  const c=new Map(),cut=shift(today().slice(0,7),-3)+'-01';
+  for(const t of txs){if(t.date<cut)continue;let v=splitMemo(t.memo).shop;if(!v&&t.src!=='quick'&&t.src!=='form')v=t.memo;if(!v||NOTSHOP.test(v))continue;v=shopName(v);if(v.length<2||v.length>14)continue;c.set(v,(c.get(v)||0)+1)}
+  return [...c.entries()].sort((a,b)=>b[1]-a[1]).slice(0,10).map(x=>x[0]);
+}
+let qShop='';
+function chips(){const l=topShops();if(qShop&&!l.includes(qShop))l.unshift(qShop);$('#chips').innerHTML=l.map(v=>`<button type="button" data-shop="${esc(v)}" aria-pressed="${v===qShop}">${esc(v)}</button>`).join('')}
+// a user-typed entry without a shop that an imported row (same date and amount) can complete
+function sameTyped(date,amt,used){return txs.find(t=>!used.has(t.id)&&t.date===date&&t.amt===amt&&(t.src==='quick'||t.src==='form'||t.src==='matched'))}
+function fillTarget(date,amt,used){return txs.find(t=>!used.has(t.id)&&t.date===date&&t.amt===amt&&(t.src==='quick'||t.src==='form')&&!splitMemo(t.memo).shop)}
+async function fillShop(t,merchant){
+  const m=String(merchant||'').trim();
+  if(m&&!NOTSHOP.test(m)&&m!==t.memo){if(t.cat==='기타'){const c=guessCat(m);if(c!=='기타')t.cat=c}t.memo=(t.memo?`${t.memo} (${m})`:m).slice(0,80)}
+  t.src='matched';await store.put(t);
 }
 function parseQuick(s){
   let text=' '+s.replace(/\s+/g,' ')+' ',date=today(),pay='카드';
@@ -431,16 +459,17 @@ const qi=$('#qi'),qp=$('#qp'),QHELP=qp.textContent;
 let qPending=false;qi.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.isComposing||e.keyCode===229)){e.preventDefault();qPending=true}});qi.addEventListener('compositionend',()=>{if(qPending){qPending=false;setTimeout(()=>{qi.dispatchEvent(new Event('input'));$('#qf').requestSubmit()},0)}});
 qi.addEventListener('input',()=>{
   qp.classList.remove('err');
-  if(!qi.value.trim()){qp.textContent=QHELP;return}
-  const r=parseQuick(qi.value);
+  if(!qi.value.trim()&&!qShop){qp.textContent=QHELP;return}
+  const r=parseQuick(qi.value);if(qShop){r.memo=r.memo?`${r.memo} (${qShop})`:qShop;if(r.cat==='기타')r.cat=guessCat(qShop)}
   qp.innerHTML=r.amt?`<b>${won(r.amt)}원</b> · ${esc(r.cat)}${r.memo?' · '+esc(r.memo):''} · ${r.date===today()?'오늘':esc(+r.date.slice(5,7)+'월 '+(+r.date.slice(8))+'일')}${r.pay!=='카드'?' · '+esc(r.pay):''}`:'금액을 숫자로 써 주세요';
 });
+$('#chips').addEventListener('click',e=>{const b=e.target.closest('button[data-shop]');if(!b)return;qShop=qShop===b.dataset.shop?'':b.dataset.shop;chips();qi.dispatchEvent(new Event('input'));qi.focus({preventScroll:true})});
 $('#qf').addEventListener('submit',async e=>{
   e.preventDefault();
-  const r=parseQuick(qi.value);
+  const r=parseQuick(qi.value);if(qShop){r.memo=r.memo?`${r.memo} (${qShop})`:qShop;if(r.cat==='기타')r.cat=guessCat(qShop)}
   if(!r.amt){qp.textContent='금액을 찾지 못했어요. 예: 점심 8000';qp.classList.add('err');qi.focus();return}
-  const t={id:'tx'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),kind:'tx',type:'out',amt:r.amt,date:r.date,cat:r.cat,pay:r.pay,memo:r.memo,at:Date.now()};
-  txs=txs.concat(t);month=t.date.slice(0,7);qi.value='';qp.textContent=QHELP;if(!editing)resetForm();render();qi.focus();
+  const t={id:'tx'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),kind:'tx',type:'out',amt:r.amt,date:r.date,cat:r.cat,pay:r.pay,memo:r.memo.slice(0,80),at:Date.now(),src:'quick'};
+  txs=txs.concat(t);month=t.date.slice(0,7);qi.value='';qShop='';qp.textContent=QHELP;if(!editing)resetForm();render();qi.focus();
   try{await store.put(t);undo={added:t};toast(`${won(t.amt)}원 · ${t.cat}${t.memo?' · '+t.memo:''} 기록했어요`,true)}catch(err){txs=txs.filter(x=>x.id!==t.id);render();toast('저장하지 못했습니다. 다시 시도해 주세요')}
 });
 
@@ -585,9 +614,11 @@ $('#ocr-file').addEventListener('change',async e=>{
       found.push(...mergeCands(mergeCands(parseCard(r2),parseCard(r1)),parseCard(r3)));
     }
     chainCheck(found.filter(c=>c.tbl));
-    const inThis=new Set();
+    const inThis=new Set(),used=new Set();
     for(const c of found){
-      if(have.has(c.date+'|'+c.amt)){c.on=false;c.note='이미 기록에 있는 것 같아요'}
+      const ft=c.on&&fillTarget(c.date,c.amt,used);
+      if(ft){used.add(ft.id);c.fill=ft.id;c.note=`적어 둔 「${ft.memo||won(ft.amt)+'원'}」에 가게 이름을 붙여요`}
+      else if(have.has(c.date+'|'+c.amt)){c.on=false;c.note='이미 기록에 있는 것 같아요';const st=sameTyped(c.date,c.amt,used);if(st)used.add(st.id)}
       else{const k2=c.date+'|'+c.amt+'|'+c.memo+'|'+(c.tbl?c.tbl.bal:'');if(inThis.has(k2)){c.on=false;c.note='사진이 겹쳐서 두 번 읽힌 것 같아요'}inThis.add(k2)}
       cands.push(c);
     }
@@ -604,9 +635,10 @@ $('#ocr-list').addEventListener('change',e=>{if(e.target.dataset.k==='amt'||e.ta
 $('#ocr-list').addEventListener('click',async e=>{
   if(e.target.id!=='ocr-add')return;
   const pick=cands.filter(c=>c.on&&c.amt>0&&/^\d{4}-\d{2}-\d{2}$/.test(c.date));let base=Date.now();
-  for(const [j,c] of pick.entries()){const t={id:'tx'+base.toString(36)+j.toString(36)+Math.random().toString(36).slice(2,5),kind:'tx',type:'out',amt:c.amt,date:c.date,cat:c.cat,pay:c.pay||'카드',memo:c.memo.trim(),at:base+j};txs.push(t);await store.put(t)}
+  let filled=0;
+  for(const [j,c] of pick.entries()){const ft=c.fill&&txs.find(t=>t.id===c.fill);if(ft){await fillShop(ft,c.memo);filled++;continue}const t={id:'tx'+base.toString(36)+j.toString(36)+Math.random().toString(36).slice(2,5),kind:'tx',type:'out',amt:c.amt,date:c.date,cat:c.cat,pay:c.pay||'카드',memo:c.memo.trim(),at:base+j};txs.push(t);await store.put(t)}
   const months=[...new Set(pick.map(c=>c.date.slice(0,7)))].sort();if(months.length)month=months[months.length-1];
-  cands=[];ocrRaw='';$('#ocr').hidden=true;$('#ocr-msg').textContent=OCR_HELP;ocrRender();if(!editing)resetForm();render();toast(`사진에서 ${pick.length}건을 추가했어요`);
+  cands=[];ocrRaw='';$('#ocr').hidden=true;$('#ocr-msg').textContent=OCR_HELP;ocrRender();if(!editing)resetForm();render();toast(`사진에서 ${pick.length-filled}건을 추가했어요${filled?` · ${filled}건은 가게 이름을 붙임`:''}`);
 });
 
 // storage: this device only
