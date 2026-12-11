@@ -113,6 +113,21 @@ details.panel>summary h2{margin:0}
 details.panel[open]>summary{margin-bottom:12px}
 .bk{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;justify-content:space-between}
 .bk h2{margin:0 0 4px}
+.qlink{margin-top:4px;padding:0;min-height:36px;background:none;border:0;color:#fff;text-decoration:underline;text-underline-offset:3px;font-size:15px}
+.qlink:hover{background:none;opacity:.85}
+#ocr .panel{border-color:var(--teal)}
+.ocbar{height:8px;background:var(--tint);border-radius:4px;overflow:hidden;margin-top:12px}
+.ocbar i{display:block;height:100%;background:var(--teal);width:0}
+.oc{display:grid;grid-template-columns:40px minmax(0,1.35fr) minmax(0,1fr);grid-template-areas:"ck dt am" "ck me ca" "ck nt nt";gap:6px 8px;padding:10px 0;border-bottom:1px solid var(--rule);align-items:center}
+.oc input,.oc select{min-height:40px;border:1px solid var(--rule);border-radius:6px;padding:0 8px;background:var(--bg);color:var(--ink);font-size:16px;width:100%}
+.oc .ck{grid-area:ck;display:flex;justify-content:center}.oc .ck input{width:22px;height:22px;min-height:0}
+.oc [data-k=date]{grid-area:dt}.oc [data-k=amt]{grid-area:am;text-align:right;font-variant-numeric:tabular-nums}.oc [data-k=memo]{grid-area:me}.oc [data-k=cat]{grid-area:ca}
+.oc small{grid-area:nt;color:var(--mut);font-size:13px}
+.oc.off{opacity:.55}
+.oc small.warn{color:var(--red)}
+.ocfoot{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-top:12px}
+#ocr details{margin-top:12px;font-size:13px;color:var(--mut)}
+#ocr pre{white-space:pre-wrap;max-height:240px;overflow:auto;background:var(--bg);border:1px solid var(--rule);border-radius:6px;padding:8px}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 8px 8px 16px;border-radius:10px;display:flex;gap:10px;align-items:center;font-size:15px;max-width:calc(100% - 32px);z-index:5}
 .toast[hidden]{display:none}
 .toast button{white-space:nowrap;flex:none;background:transparent;color:var(--bg);border-color:color-mix(in srgb,var(--bg) 40%,transparent);min-height:36px}
@@ -134,7 +149,16 @@ details.panel[open]>summary{margin-bottom:12px}
     <label for="qi" class="ql">얼마 썼어?</label>
     <div class="qrow"><input id="qi" placeholder="점심 8000" enterkeyhint="done" aria-describedby="qp"><button class="pri" id="qb">기록</button></div>
     <p class="qp" id="qp">금액만 써도 돼요. 예: 커피 4500 · 3만5천 · 어제 택시 12000</p>
+    <button type="button" class="qlink" id="ocr-open">카드 내역 사진으로 한꺼번에 넣기</button>
   </form>
+</section>
+<section class="band" id="ocr" hidden>
+  <div class="panel">
+    <div class="hd"><h2>사진에서 불러오기</h2><button type="button" id="ocr-close">닫기</button></div>
+    <p class="sub" id="ocr-msg">카드 앱 이용내역 화면이나 결제 문자를 찍은 사진·스크린샷을 고르세요. 여러 장도 됩니다. 사진은 이 기기 안에서만 읽고 어디에도 보내지 않아요. 처음 한 번은 글자 인식 파일(약 15MB)을 받습니다.</p>
+    <div class="acts" style="margin-top:12px"><button type="button" class="pri" id="ocr-pick">사진 고르기</button><input type="file" id="ocr-file" accept="image/*" multiple hidden></div>
+    <div id="ocr-list"></div>
+  </div>
 </section>
 <section class="band" style="padding-top:0">
   <div class="figs" id="figs"></div>
@@ -418,6 +442,88 @@ $('#qf').addEventListener('submit',async e=>{
   const t={id:'tx'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),kind:'tx',type:'out',amt:r.amt,date:r.date,cat:r.cat,pay:r.pay,memo:r.memo,at:Date.now()};
   txs=txs.concat(t);month=t.date.slice(0,7);qi.value='';qp.textContent=QHELP;if(!editing)resetForm();render();qi.focus();
   try{await store.put(t);undo={added:t};toast(`${won(t.amt)}원 · ${t.cat}${t.memo?' · '+t.memo:''} 기록했어요`,true)}catch(err){txs=txs.filter(x=>x.id!==t.id);render();toast('저장하지 못했습니다. 다시 시도해 주세요')}
+});
+
+// photo import: read card statement screenshots on the device, review, then add
+const OCR_LIB='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+let ocrWorker=null,cands=[],ocrRaw='';
+function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej(new Error('load'));document.head.appendChild(s)})}
+async function getWorker(log){
+  if(ocrWorker)return ocrWorker;
+  if(!window.Tesseract)await loadScript(OCR_LIB);
+  ocrWorker=await Tesseract.createWorker(['kor','eng'],1,{logger:log});
+  return ocrWorker;
+}
+const SKIP=/누적|합계|총\s?(이용|결제|금액)|잔액|한도|포인트|적립|청구|결제\s?예정|이용\s?가능|캐시백|월\s?이용/;
+const NOISE=/\[?\S*발신\]?|승인|일시불|할부\s?\d*\s?(개월)?|체크|신용|국내|해외|누적|결제|사용|이용|원$|[가-힣]{1,3}카드\s?\(?\d*\)?|\([월화수목금토일]\)|[가-힣]\*[가-힣]|\d{1,2}:\d{2}(:\d{2})?|\(\d{3,4}\)|\*{2,}\d*/gi;
+function parseCard(text){
+  const td=today(),Y=+td.slice(0,4);
+  const mk=(y,m,d)=>{m=+m;d=+d;if(!(m>=1&&m<=12&&d>=1&&d<=31))return null;const yy=y?(+y<100?2000+ +y:+y):Y;let r=yy+'-'+pad(m)+'-'+pad(d);if(!y&&r>td)r=(yy-1)+'-'+pad(m)+'-'+pad(d);return r};
+  const findDate=l=>{let m;
+    if((m=l.match(/(20\d{2}|\d{2})\s?[.\-\/년]\s?(\d{1,2})\s?[.\-\/월]\s?(\d{1,2})/))&&mk(m[1],m[2],m[3]))return{d:mk(m[1],m[2],m[3]),s:m[0]};
+    if((m=l.match(/(\d{1,2})\s?월\s?(\d{1,2})\s?일/))&&mk(0,m[1],m[2]))return{d:mk(0,m[1],m[2]),s:m[0]};
+    if((m=l.match(/(?:^|[^\d,.])(\d{1,2})\s?[.\/]\s?(\d{1,2})(?![\d,]|\.\d)/))&&mk(0,m[1],m[2]))return{d:mk(0,m[1],m[2]),s:m[0]};
+    return null};
+  const findAmt=l=>{let m=l.match(/(-?\d{1,3}(?:[,.]\d{3})+|-?\d{3,7})\s*원/)||l.match(/(-?\d{1,3}(?:,\d{3})+)(?![\d,])/);
+    return m?{a:Math.abs(parseInt(m[1].replace(/[,.]/g,''),10)),s:m[0],neg:m[1].startsWith('-')}:null};
+  const clean=l=>l.replace(NOISE,' ').replace(/[|·•:;()\[\]{}<>_=~"'`]+/g,' ').replace(/\s+/g,' ').trim();
+  const lines=text.split(/\n/).map(l=>l.replace(/\s+/g,' ').trim()).filter(Boolean);
+  const info=lines.map(l=>({l,d:findDate(l),a:findAmt(l)}));
+  const out=[];let cur=null;
+  info.forEach((x,i)=>{
+    if(x.d&&!x.a){cur=x.d.d;return}
+    if(!x.a||x.a.a<100||SKIP.test(x.l))return;
+    let rest=x.l.replace(x.a.s,' ');if(x.d)rest=rest.replace(x.d.s,' ');
+    let memo=clean(rest),date=x.d?x.d.d:null,note='';
+    const near=[info[i-1],info[i+1],info[i+2]].filter(Boolean);
+    if(memo.length<2){const p=[info[i-1],info[i+1],info[i+2]].find(y=>y&&!y.a&&!SKIP.test(y.l)&&clean(y.d?y.l.replace(y.d.s,' '):y.l).length>=2);if(p)memo=clean(p.d?p.l.replace(p.d.s,' '):p.l)}
+    if(!date){const n=near.find(y=>y.d&&!y.a);date=cur||(n&&n.d.d)||null}
+    if(!date){date=td;note='날짜를 못 찾아 오늘로 넣었어요'}
+    const nx=info[i+1],cancel=/취소|환불/.test(x.l)||(nx&&!nx.a&&/취소|환불/.test(nx.l))||x.a.neg;
+    out.push({date,amt:x.a.a,memo:memo.slice(0,60),cat:guessCat(memo),on:!cancel,note:cancel?'취소 건 같아요':note});
+  });
+  return out;
+}
+function ocrRender(){
+  const n=cands.filter(c=>c.on).length,sum=cands.filter(c=>c.on).reduce((a,c)=>a+c.amt,0);
+  if(!cands.length){$('#ocr-list').innerHTML=ocrRaw?`<p class="empty">결제 내역을 찾지 못했어요. 금액(예: 12,500원)이 보이게 찍은 사진인지 확인해 주세요.</p><details><summary>읽은 글자 보기</summary><pre>${esc(ocrRaw)}</pre></details>`:'';return}
+  $('#ocr-list').innerHTML=`<p class="sub" style="margin-top:12px">${cands.length}건을 찾았어요. 틀린 곳을 고치고, 넣지 않을 건은 체크를 빼세요.</p>`+cands.map((c,i)=>`<div class="oc${c.on?'':' off'}"><label class="ck"><input type="checkbox" data-i="${i}" data-k="on" ${c.on?'checked':''} aria-label="추가"></label><input type="date" data-i="${i}" data-k="date" value="${esc(c.date)}"><input inputmode="numeric" data-i="${i}" data-k="amt" value="${won(c.amt)}"><input data-i="${i}" data-k="memo" value="${esc(c.memo)}" placeholder="메모"><select data-i="${i}" data-k="cat">${OUT.map(o=>`<option${o===c.cat?' selected':''}>${esc(o)}</option>`).join('')}</select>${c.note?`<small class="warn">${esc(c.note)}</small>`:''}</div>`).join('')
+  +`<div class="ocfoot"><b>${n}건 · ${won(sum)}원</b><button type="button" class="pri" id="ocr-add" ${n?'':'disabled'}>선택한 ${n}건 추가</button></div><details><summary>읽은 글자 보기</summary><pre>${esc(ocrRaw)}</pre></details>`;
+}
+$('#ocr-open').addEventListener('click',()=>{$('#ocr').hidden=false;$('#ocr').scrollIntoView({behavior:'smooth',block:'start'})});
+const OCR_HELP=$('#ocr-msg').textContent;
+$('#ocr-close').addEventListener('click',()=>{$('#ocr').hidden=true;cands=[];ocrRaw='';$('#ocr-msg').textContent=OCR_HELP;ocrRender()});
+$('#ocr-pick').addEventListener('click',()=>$('#ocr-file').click());
+$('#ocr-file').addEventListener('change',async e=>{
+  const files=[...e.target.files];e.target.value='';if(!files.length)return;
+  const msg=$('#ocr-msg'),list=$('#ocr-list');cands=[];ocrRaw='';
+  list.innerHTML='<div class="ocbar"><i id="ocr-bar"></i></div>';$('#ocr-pick').disabled=true;
+  let k=0;const bar=p=>{const b=$('#ocr-bar');if(b)b.style.width=Math.round(((k+(p||0))/files.length)*100)+'%'};
+  try{
+    msg.textContent='글자 인식 준비 중… (처음 한 번은 파일을 받느라 오래 걸려요)';
+    const w=await getWorker(m=>{if(m.status==='recognizing text')bar(m.progress)});
+    const seen=new Set(txs.map(t=>t.date+'|'+t.amt));
+    for(k=0;k<files.length;k++){
+      msg.textContent=`${files.length>1?(k+1)+'/'+files.length+'장 ':''}사진에서 글자를 읽는 중…`;bar(0);
+      const {data}=await w.recognize(files[k]);
+      ocrRaw+=(ocrRaw?'\n\n':'')+data.text;
+      for(const c of parseCard(data.text)){const key=c.date+'|'+c.amt;if(seen.has(key)){c.on=false;c.note='이미 기록에 있는 것 같아요'}seen.add(key);cands.push(c)}
+    }
+    msg.textContent='다 읽었어요.';
+  }catch(err){msg.textContent=err.message==='load'?'글자 인식 파일을 받지 못했어요. 인터넷 연결을 확인하고 다시 해 주세요.':'사진을 읽지 못했어요. 다른 사진으로 다시 해 주세요.'}
+  $('#ocr-pick').disabled=false;ocrRender();
+});
+$('#ocr-list').addEventListener('input',e=>{const el=e.target,i=+el.dataset.i,k=el.dataset.k;if(!cands[i]||!k)return;
+  if(k==='on'){cands[i].on=el.checked;ocrRender();return}
+  if(k==='amt'){const v=parseAmt(el.value);cands[i].amt=v;el.value=v?won(v):'';return}
+  cands[i][k]=k==='memo'?el.value.slice(0,60):el.value;});
+$('#ocr-list').addEventListener('change',e=>{if(e.target.dataset.k==='amt'||e.target.dataset.k==='cat')ocrRender()});
+$('#ocr-list').addEventListener('click',async e=>{
+  if(e.target.id!=='ocr-add')return;
+  const pick=cands.filter(c=>c.on&&c.amt>0&&/^\d{4}-\d{2}-\d{2}$/.test(c.date));let base=Date.now();
+  for(const [j,c] of pick.entries()){const t={id:'tx'+base.toString(36)+j.toString(36)+Math.random().toString(36).slice(2,5),kind:'tx',type:'out',amt:c.amt,date:c.date,cat:c.cat,pay:'카드',memo:c.memo.trim(),at:base+j};txs.push(t);await store.put(t)}
+  const months=[...new Set(pick.map(c=>c.date.slice(0,7)))].sort();if(months.length)month=months[months.length-1];
+  cands=[];ocrRaw='';$('#ocr').hidden=true;$('#ocr-msg').textContent=OCR_HELP;ocrRender();if(!editing)resetForm();render();toast(`사진에서 ${pick.length}건을 추가했어요`);
 });
 
 // storage: this device only
