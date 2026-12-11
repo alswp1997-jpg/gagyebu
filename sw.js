@@ -1,5 +1,5 @@
 // Keeps the app working without a connection. Bump VERSION when files change.
-const VERSION = 'gagyebu-v2';
+const VERSION = 'gagyebu-v3';
 const FILES = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));

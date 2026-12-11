@@ -407,7 +407,7 @@ $('#tbtn').addEventListener('click',async()=>{if(!undo)return;const u=undo;undo=
   txs.push(u);render();try{await store.put(u);toast('되돌렸습니다')}catch(err){toast('되돌리지 못했습니다')}});
 
 // quick entry: "점심 8000", "3만5천", "어제 택시 12000", "현금 커피 4500"
-const KW=[['카페·간식','커피 카페 아메리카노 라떼 스타벅스 빵 케이크 간식 디저트 음료 아이스크림 과자'],['식비','점심 저녁 아침 밥 식당 김밥 라면 국밥 치킨 피자 배달 마트 장보기 편의점 도시락 고기 식사 분식 햄버거 회식'],['교통','버스 지하철 택시 교통 기차 ktx 주유 기름 따릉이'],['주거·관리비','월세 관리비 전기 가스 수도'],['통신','통신 휴대폰 핸드폰 인터넷 폰요금'],['생활용품','다이소 세제 휴지 생활용품 샴푸'],['공부·책','책 교재 강의 인강 학원 시험 공부 문제집'],['의료','병원 약국 약 치과 안과 한의원'],['경조사','축의금 조의금 부조 선물'],['쇼핑','옷 신발 쇼핑 쿠팡 무신사 가방']];
+const KW=[['카페·간식','커피 카페 아메리카노 라떼 스타벅스 빵 케이크 간식 디저트 음료 아이스크림 과자 파리바게뜨 뚜레쥬르 팝콘 reff'],['식비','점심 저녁 아침 밥 식당 김밥 라면 국밥 치킨 피자 배달 마트 장보기 편의점 도시락 고기 식사 분식 햄버거 햄부기 회식 쿠팡이츠 배민 배달의민족 요기요 gs25 지에스 씨유 cu 세븐일레븐 이마트24 쌀통'],['교통','버스 지하철 택시 교통 기차 ktx 주유 기름 따릉이 철도 코레일 srt'],['주거·관리비','월세 관리비 전기 가스 수도'],['통신','통신 휴대폰 핸드폰 인터넷 폰요금'],['생활용품','다이소 세제 휴지 생활용품 샴푸'],['공부·책','책 교재 강의 인강 학원 시험 공부 문제집'],['의료','병원 약국 약 치과 안과 한의원'],['경조사','축의금 조의금 부조 선물'],['쇼핑','옷 신발 쇼핑 쿠팡 무신사 가방']];
 function guessCat(memo){
   if(!memo)return '기타';
   const prev=txs.slice().sort((a,b)=>(b.at||0)-(a.at||0)).find(t=>t.memo===memo);if(prev)return prev.cat;
@@ -452,24 +452,50 @@ async function getWorker(log){
   if(ocrWorker)return ocrWorker;
   if(!window.Tesseract)await loadScript(OCR_LIB);
   ocrWorker=await Tesseract.createWorker(['kor','eng'],1,{logger:log});
+  await ocrWorker.setParameters({tessedit_pageseg_mode:'6'});
   return ocrWorker;
 }
-const SKIP=/누적|합계|총\s?(이용|결제|금액)|잔액|한도|포인트|적립|청구|결제\s?예정|이용\s?가능|캐시백|월\s?이용/;
-const NOISE=/\[?\S*발신\]?|승인|일시불|할부\s?\d*\s?(개월)?|체크|신용|국내|해외|누적|결제|사용|이용|원$|[가-힣]{1,3}카드\s?\(?\d*\)?|\([월화수목금토일]\)|[가-힣]\*[가-힣]|\d{1,2}:\d{2}(:\d{2})?|\(\d{3,4}\)|\*{2,}\d*/gi;
+const SKIP=/누적|합계|총\s?(이용|결제|금액)|잔액|한도|포인트|적립|청구|결제\s?예정|이용\s?가능|월\s?이용|이용\s?금액|expense|income/i;
+const NOISE=/\[?\S*발신\]?|승인|일시불|할부\s?\d*\s?(개월)?|체크|신용|국내|해외|누적|결제|사용|이용|원$|[가-힣]{1,3}카드\s?\(?\d*\)?|\([월화수목금토일]\)|[가-힣]\*[가-힣]|\d{1,2}:\d{2}(:\d{2})?|\(\d{3,4}\)|\*{2,}\d*|\b(food|shopping|transport(ation)?|cafe|coffee|health|education|culture|gift|household|beauty|others?|etc)\b/gi;
+const APPCAT={food:'식비',shopping:'쇼핑',transport:'교통',transportation:'교통',health:'의료',education:'공부·책',gift:'경조사',household:'생활용품',beauty:'쇼핑',cafe:'카페·간식',coffee:'카페·간식'};
+const MON={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
+const BANK=/거래\s?내역|찾으신|맡기신|남은\s?금액|거래일|출금액|입금액/;
 function parseCard(text){
   const td=today(),Y=+td.slice(0,4);
   const mk=(y,m,d)=>{m=+m;d=+d;if(!(m>=1&&m<=12&&d>=1&&d<=31))return null;const yy=y?(+y<100?2000+ +y:+y):Y;let r=yy+'-'+pad(m)+'-'+pad(d);if(!y&&r>td)r=(yy-1)+'-'+pad(m)+'-'+pad(d);return r};
   const findDate=l=>{let m;
     if((m=l.match(/(20\d{2}|\d{2})\s?[.\-\/년]\s?(\d{1,2})\s?[.\-\/월]\s?(\d{1,2})/))&&mk(m[1],m[2],m[3]))return{d:mk(m[1],m[2],m[3]),s:m[0]};
     if((m=l.match(/(\d{1,2})\s?월\s?(\d{1,2})\s?일/))&&mk(0,m[1],m[2]))return{d:mk(0,m[1],m[2]),s:m[0]};
+    if((m=l.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s?(\d{1,2})\b/i))&&mk(0,MON[m[1].toLowerCase()],m[2]))return{d:mk(0,MON[m[1].toLowerCase()],m[2]),s:m[0]};
     if((m=l.match(/(?:^|[^\d,.])(\d{1,2})\s?[.\/]\s?(\d{1,2})(?![\d,]|\.\d)/))&&mk(0,m[1],m[2]))return{d:mk(0,m[1],m[2]),s:m[0]};
     return null};
-  const findAmt=l=>{let m=l.match(/(-?\d{1,3}(?:[,.]\d{3})+|-?\d{3,7})\s*원/)||l.match(/(-?\d{1,3}(?:,\d{3})+)(?![\d,])/);
+  const findAmt=l=>{const m=l.match(/(-?\d{1,3}(?:[,.]\d{3})+|-?\d{3,7})\s*원/);
     return m?{a:Math.abs(parseInt(m[1].replace(/[,.]/g,''),10)),s:m[0],neg:m[1].startsWith('-')}:null};
-  const clean=l=>l.replace(NOISE,' ').replace(/[|·•:;()\[\]{}<>_=~"'`]+/g,' ').replace(/\s+/g,' ').trim();
-  const lines=text.split(/\n/).map(l=>l.replace(/\s+/g,' ').trim()).filter(Boolean);
+  const clean=l=>l.replace(NOISE,' ').replace(/[|·•:;()\[\]{}<>_=~"'`@©®£€¥*]+/g,' ').replace(/\s+/g,' ').trim().replace(/^([^\s가-힣]{1,3}\s)+/,'').replace(/(\s[^\s가-힣]{1,2})+$/,'').trim();
+  const appCat=l=>{const m=l.match(/\b(food|shopping|transport(?:ation)?|cafe|coffee|health|education|gift|household|beauty)\b/i);return m?APPCAT[m[1].toLowerCase()]:null};
+  const lines=text.split(/\n/).map(l=>l.replace(/(\d)[,.]\s+(\d{3})(?!\d)/g,'$1,$2').replace(/\s+/g,' ').trim()).filter(Boolean);
+  const out=[];
+  if(BANK.test(text)){
+    // bank statement table: date, kind, withdrawal or deposit, balance, note
+    const NUMT=/^[-~]?\d{1,3}(?:[,.]\d{3})+$|^\d{2,7}$/;let prevDate=null;
+    for(const l of lines){
+      const d=findDate(l);let body=d?l.slice(l.indexOf(d.s)+d.s.length):l;
+      const toks=body.split(' ');const idx=toks.map((t,i)=>NUMT.test(t)?i:-1).filter(i=>i>=0);
+      if(idx.length<2)continue;
+      const first=idx[0],last=idx[idx.length-1],amt=parseInt(toks[first].replace(/\D/g,''),10),bt=toks[last];
+      if(!(amt>=100))continue;
+      const kind=toks.slice(0,first).join(' '),note0=toks.slice(last+1).join(' ');
+      let memo=clean(note0);const cash=/현금\s*[I!1l|]?\s*[C0O]?/.test(kind)||/캐[쉬시]백/.test(note0);
+      if(/캐[쉬시]백/.test(note0)||memo.length<2){memo=cash?'현금IC'+(/다이소/.test(note0)?' 다이소':''):/이자/.test(kind)?'대출이자':clean(kind)}
+      let date=d&&/^\s*(20\d{2}|\d{2})\s?[.\-\/]|^\D*\d{2}\s?[.\/]\d{2}/.test(d.s)?d.d:null;
+      if(date&&prevDate&&date>prevDate)date=null;if(date)prevDate=date;else date=prevDate;
+      d&&!date&&(date=null);
+      out.push({date:date||td,amt,memo:memo.slice(0,60),cat:guessCat(memo),on:true,note:(d&&date===d.d)?'':'날짜를 확인해 주세요',pay:/체크|카드/.test(kind)?'카드':cash?'현금':'계좌이체',tbl:{bal:parseInt(bt.replace(/\D/g,''),10),neg:/^[-~]/.test(bt)}});
+    }
+    return out;
+  }
   const info=lines.map(l=>({l,d:findDate(l),a:findAmt(l)}));
-  const out=[];let cur=null;
+  let cur=null;
   info.forEach((x,i)=>{
     if(x.d&&!x.a){cur=x.d.d;return}
     if(!x.a||x.a.a<100||SKIP.test(x.l))return;
@@ -480,9 +506,52 @@ function parseCard(text){
     if(!date){const n=near.find(y=>y.d&&!y.a);date=cur||(n&&n.d.d)||null}
     if(!date){date=td;note='날짜를 못 찾아 오늘로 넣었어요'}
     const nx=info[i+1],cancel=/취소|환불/.test(x.l)||(nx&&!nx.a&&/취소|환불/.test(nx.l))||x.a.neg;
-    out.push({date,amt:x.a.a,memo:memo.slice(0,60),cat:guessCat(memo),on:!cancel,note:cancel?'취소 건 같아요':note});
+    out.push({date,amt:x.a.a,memo:memo.slice(0,60),cat:appCat(x.l)||guessCat(memo),on:!cancel,note:cancel?'취소 건 같아요':note});
   });
   return out;
+}
+// bank rows run newest first: balance(older) - withdrawal + deposit = balance(newer)
+function chainCheck(rows){
+  for(let i=0;i<rows.length;i++){
+    const a=rows[i],b=rows[i+1];if(!b){continue}
+    const opts=[];for(const sa of [1,-1])for(const sb of [1,-1])opts.push({d:sa*a.tbl.bal-sb*b.tbl.bal,pref:(sa===(a.tbl.neg?-1:1)?0:1)+(sb===(b.tbl.neg?-1:1)?0:1)});
+    opts.sort((x,y)=>x.pref-y.pref);
+    const ms=opts.filter(o=>o.d===-a.amt||o.d===a.amt),best=ms.length?ms[0].pref:0,m=ms.find(o=>o.pref===best&&o.d===-a.amt)||ms[0];
+    if(m&&m.d===-a.amt){a.ok=true;continue}
+    if(m){a.on=false;a.dep=true;a.note='입금이라 뺐어요';continue}
+    const fix=opts.find(o=>o.pref===0&&o.d<0&&String(-o.d).slice(-3)===String(a.amt).slice(-3));
+    if(fix){a.note=`글자는 ${won(a.amt)}로 읽혔는데 남은금액으로 맞췄어요`;a.amt=-fix.d;continue}
+    a.note=a.note||'금액을 확인해 주세요';
+  }
+  for(const a of rows)if(a.on&&(!a.ok||a.note)){a.on=false;a.note=a.note||'남은금액으로 확인하지 못했어요'}
+}
+function mergeCands(a,b){
+  const out=a.map(x=>({...x})),used=new Set();
+  for(const y of b){
+    const i=out.findIndex((x,j)=>!used.has(j)&&x.amt===y.amt);
+    if(i<0){out.push(y);continue}
+    used.add(i);const x=out[i],h=m=>(m.match(/[가-힣]/g)||[]).length;
+    if(h(y.memo)>h(x.memo)){x.memo=y.memo;x.cat=y.cat}
+    const nd=n=>/^날짜를 못/.test(n||'');
+    if(y.date!==x.date){
+      if(nd(x.note)&&!nd(y.note)){x.date=y.date;x.note=y.note}
+      else if(!(nd(y.note)&&!nd(x.note))){if(y.date<x.date)x.date=y.date;x.note=x.note||'날짜를 확인해 주세요'}
+    }
+  }
+  return out;
+}
+async function prepImage(file,thr){
+  try{
+    const bmp=await createImageBitmap(file);const sc=Math.min(2,3000/Math.max(bmp.width,bmp.height));
+    const c=document.createElement('canvas');c.width=Math.round(bmp.width*sc);c.height=Math.round(bmp.height*sc);
+    const g=c.getContext('2d');g.imageSmoothingQuality='high';g.drawImage(bmp,0,0,c.width,c.height);
+    const im=g.getImageData(0,0,c.width,c.height),p=im.data,n=p.length/4,L=new Uint8Array(n),h=new Array(256).fill(0);
+    for(let i=0;i<n;i++){const v=Math.min(p[i*4],p[i*4+1],p[i*4+2]);L[i]=v;h[v]++}
+    let acc=0,lo=0,hi=255;for(let v=0;v<256;v++){acc+=h[v];if(acc>n*.02){lo=v;break}}acc=0;for(let v=255;v>=0;v--){acc+=h[v];if(acc>n*.02){hi=v;break}}
+    for(let i=0;i<n;i++){let v=thr?(L[i]<thr?0:255):((L[i]-lo)/((hi-lo)||1)*255-128)*1.4+128;v=v<0?0:v>255?255:v;p[i*4]=p[i*4+1]=p[i*4+2]=v}
+    g.putImageData(im,0,0);return c;
+
+  }catch(e){return file}
 }
 function ocrRender(){
   const n=cands.filter(c=>c.on).length,sum=cands.filter(c=>c.on).reduce((a,c)=>a+c.amt,0);
@@ -502,14 +571,28 @@ $('#ocr-file').addEventListener('change',async e=>{
   try{
     msg.textContent='글자 인식 준비 중… (처음 한 번은 파일을 받느라 오래 걸려요)';
     const w=await getWorker(m=>{if(m.status==='recognizing text')bar(m.progress)});
-    const seen=new Set(txs.map(t=>t.date+'|'+t.amt));
+    const have=new Set(txs.map(t=>t.date+'|'+t.amt)),found=[];
     for(k=0;k<files.length;k++){
       msg.textContent=`${files.length>1?(k+1)+'/'+files.length+'장 ':''}사진에서 글자를 읽는 중…`;bar(0);
-      const {data}=await w.recognize(files[k]);
-      ocrRaw+=(ocrRaw?'\n\n':'')+data.text;
-      for(const c of parseCard(data.text)){const key=c.date+'|'+c.amt;if(seen.has(key)){c.on=false;c.note='이미 기록에 있는 것 같아요'}seen.add(key);cands.push(c)}
+      const img=await prepImage(files[k]);
+      await w.setParameters({tessedit_pageseg_mode:'6'});
+      const r1=(await w.recognize(img)).data.text;
+      if(BANK.test(r1)){ocrRaw+=(ocrRaw?'\n\n':'')+r1;found.push(...parseCard(r1));continue}
+      const r2=(await w.recognize(await prepImage(files[k],215))).data.text;
+      await w.setParameters({tessedit_pageseg_mode:'3'});
+      const r3=(await w.recognize(img)).data.text;
+      ocrRaw+=(ocrRaw?'\n\n':'')+r2;
+      found.push(...mergeCands(mergeCands(parseCard(r2),parseCard(r1)),parseCard(r3)));
     }
-    msg.textContent='다 읽었어요.';
+    chainCheck(found.filter(c=>c.tbl));
+    const inThis=new Set();
+    for(const c of found){
+      if(have.has(c.date+'|'+c.amt)){c.on=false;c.note='이미 기록에 있는 것 같아요'}
+      else{const k2=c.date+'|'+c.amt+'|'+c.memo+'|'+(c.tbl?c.tbl.bal:'');if(inThis.has(k2)){c.on=false;c.note='사진이 겹쳐서 두 번 읽힌 것 같아요'}inThis.add(k2)}
+      cands.push(c);
+    }
+    const tb=found.filter(c=>c.tbl);
+    msg.textContent=tb.length&&tb.filter(c=>c.ok).length<tb.length*.6?'다 읽었어요. 다만 화면을 찍은 사진은 빛 반사 때문에 잘못 읽힌 곳이 많아요. 남은금액과 맞는 건만 체크해 뒀어요. 은행 앱 거래내역 스크린샷이면 훨씬 정확해요.':'다 읽었어요.';
   }catch(err){msg.textContent=err.message==='load'?'글자 인식 파일을 받지 못했어요. 인터넷 연결을 확인하고 다시 해 주세요.':'사진을 읽지 못했어요. 다른 사진으로 다시 해 주세요.'}
   $('#ocr-pick').disabled=false;ocrRender();
 });
@@ -521,7 +604,7 @@ $('#ocr-list').addEventListener('change',e=>{if(e.target.dataset.k==='amt'||e.ta
 $('#ocr-list').addEventListener('click',async e=>{
   if(e.target.id!=='ocr-add')return;
   const pick=cands.filter(c=>c.on&&c.amt>0&&/^\d{4}-\d{2}-\d{2}$/.test(c.date));let base=Date.now();
-  for(const [j,c] of pick.entries()){const t={id:'tx'+base.toString(36)+j.toString(36)+Math.random().toString(36).slice(2,5),kind:'tx',type:'out',amt:c.amt,date:c.date,cat:c.cat,pay:'카드',memo:c.memo.trim(),at:base+j};txs.push(t);await store.put(t)}
+  for(const [j,c] of pick.entries()){const t={id:'tx'+base.toString(36)+j.toString(36)+Math.random().toString(36).slice(2,5),kind:'tx',type:'out',amt:c.amt,date:c.date,cat:c.cat,pay:c.pay||'카드',memo:c.memo.trim(),at:base+j};txs.push(t);await store.put(t)}
   const months=[...new Set(pick.map(c=>c.date.slice(0,7)))].sort();if(months.length)month=months[months.length-1];
   cands=[];ocrRaw='';$('#ocr').hidden=true;$('#ocr-msg').textContent=OCR_HELP;ocrRender();if(!editing)resetForm();render();toast(`사진에서 ${pick.length}건을 추가했어요`);
 });

@@ -1,3 +1,4 @@
 artifact/
 .DS_Store
 test-images/
+private/
